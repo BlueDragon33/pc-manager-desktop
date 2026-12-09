@@ -711,20 +711,18 @@ fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
 }
 
 fn is_reparse_or_symlink(metadata: &fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
-
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return true;
-        }
+        metadata.file_type().is_symlink()
+            || (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
     }
 
-    false
+    #[cfg(not(target_os = "windows"))]
+    {
+        metadata.file_type().is_symlink()
+    }
 }
 
 #[cfg(target_os = "windows")]
