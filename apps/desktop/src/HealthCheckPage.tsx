@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 
 import {
+  downloadRedactedHealthReport,
   formatHealthCategory,
   loadLatestHealthReport,
   runHealthCheck,
@@ -97,8 +98,12 @@ export function HealthCheckPage() {
       : { status: "idle", report: null };
   });
   const generationRef = useRef(0);
+  const [freshReport, setFreshReport] = useState<HealthReport | null>(null);
+  const [exportMessage, setExportMessage] = useState("");
 
   const startScan = () => {
+    setFreshReport(null);
+    setExportMessage("");
     const previous = reportFromState(state);
     const generation = generationRef.current + 1;
     generationRef.current = generation;
@@ -110,6 +115,7 @@ export function HealthCheckPage() {
           return;
         }
         saveLatestHealthReport(report);
+        setFreshReport(report);
         setState({ status: "complete", report });
       })
       .catch((error: unknown) => {
@@ -174,8 +180,26 @@ export function HealthCheckPage() {
               {report ? "Scan again" : "Scan now"}
             </button>
           )}
+          {state.status === "complete" && freshReport === state.report && (
+            <button
+              className="secondary-action"
+              onClick={() => {
+                try {
+                  downloadRedactedHealthReport(state.report);
+                  setExportMessage("Local download requested. Check the saved file before importing into your assistant.");
+                } catch {
+                  setExportMessage("Export unavailable. Your original report is unchanged.");
+                }
+              }}
+            >
+              Export redacted JSON
+            </button>
+          )}
         </div>
       </section>
+      {exportMessage && (
+        <p className="muted" role="status">{exportMessage}</p>
+      )}
 
       {state.status === "scanning" && (
         <section className="scan-progress" aria-live="polite">

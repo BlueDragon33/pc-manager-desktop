@@ -151,6 +151,14 @@ Acceptance:
 
 ---
 
+### P3 local report export candidate (Blueprint AI Desktop P00)
+
+User-initiated export of a fresh completed native scan as redacted JSON. No automatic transfer, IPC, new dependency or privileged permission. Export omits free-text evidence, original scan ID, original finding identifiers and actions; category/status/score/severity, counts and collection time remain. The local JSON is not authenticated device evidence; no security assurance or mutation authority is implied. Export from cached/failed/cancelled scans is not offered. Browser download initiation is not proof of a saved file.
+
+Candidate acceptance: focused projection tests, existing frontend checks, native Windows WebView2 download and real scan file readback into the assistant; cancel/error/regression and independent acceptance remain open. No signed release or publication authorization.
+
+---
+
 ## P4 — Smart Cleaner + Restore Center foundation
 
 Goal: first write/destructive subsystem, built safely.
