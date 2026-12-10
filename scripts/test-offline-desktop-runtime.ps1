@@ -104,16 +104,42 @@ function Open-App([switch]$WithoutInventoryProvider){
  }while([datetime]::UtcNow -lt $deadline)
  throw 'Native main window not exposed in runner desktop session.'
 }
-function Close-App{
+function Close-App([switch]$VerifyGracefulRestart){
  if($null -eq $script:app){return}
  $p=Get-Process -Id $script:app.Id -ErrorAction SilentlyContinue
  if($null -ne $p){
+  if($VerifyGracefulRestart){
+   $webview=Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id) AND Name = 'msedgewebview2.exe'" -Property ProcessId |
+    ForEach-Object {Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue}
+  }
   if(-not $p.CloseMainWindow() -or -not $p.WaitForExit(10000)){
+   if($VerifyGracefulRestart){throw 'Preview could not close the app gracefully before restart.'}
    $p.Kill()
    if(-not $p.WaitForExit(10000)){throw 'Native application did not exit.'}
   }
+  if($VerifyGracefulRestart){
+   foreach($process in $webview){
+    if(-not $process.WaitForExit(20000)){throw 'The closing app WebView2 process did not exit before restart.'}
+   }
+   Record 'graceful-restart' 'PASS' "App closed normally; $(@($webview).Count) observed WebView2 children exited."
+  }
  }
  $script:app=$null
+}
+function Assert-ManagementSetting($root,[ValidateSet('on','off')][string]$mode,[string]$phase){
+ $on='On: optional signed gateway sync is enabled.'
+ $off='Off: standalone mode; no automatic gateway sync.'
+ $warning='Could not save central management setting'
+ try{
+  $null=Find-UI $root 'Enable central management' 10
+  $null=Find-UI $root $(if($mode -eq 'on'){$on}else{$off}) 15
+  if($null -ne (Find-UI $root $warning 0 -AllowMissing)){throw 'Local setting write was rejected.'}
+ }catch{
+  $markers=foreach($name in @('Appearance','Enable central management',$on,$off,$warning)){
+   if($null -ne (Find-UI $root $name 0 -AllowMissing)){$name}
+  }
+  throw "$phase did not confirm persisted setting ($mode). $($_.Exception.Message) UI markers: $($markers -join ' | ')"
+ }
 }
 function Assert-NoExport($root){
  if($null -ne (Find-UI $root 'Export redacted JSON' 1 -AllowMissing)){
@@ -258,26 +284,27 @@ try{
  $null=Find-UI $ui 'Compact sidebar on'
  Record 'appearance' 'PASS' 'Dark theme and compact sidebar changed using real UI controls.'
  Click-UI $ui 'Enable central management'
- $null=Find-UI $ui 'On: optional signed gateway sync is enabled.'
- Record 'managed-on' 'PASS' 'Explicit managed ON observed with outbound rules still active.'
- Close-App
+ Assert-ManagementSetting $ui 'on' 'Before restart with management ON'
+ Record 'managed-on' 'PASS' 'Explicit managed ON observed without a local write error; outbound rules remain active.'
+ Close-App -VerifyGracefulRestart
  $ui=Open-App
  Click-UI $ui 'Settings'
+ Assert-ManagementSetting $ui 'on' 'After restart with management ON'
  $null=Find-UI $ui 'Dark theme selected'
  $null=Find-UI $ui 'Compact sidebar on'
- $null=Find-UI $ui 'On: optional signed gateway sync is enabled.'
  Click-UI $ui 'Health Check'
  $null=Find-UI $ui 'Latest completed scan' 30
  Record 'restart-on' 'PASS' 'Actual WebView2 restart restored ON, theme, sidebar and Health report.'
  Click-UI $ui 'Settings'
  Click-UI $ui 'Enable central management'
- $null=Find-UI $ui 'Off: standalone mode; no automatic gateway sync.'
- Close-App
+ Assert-ManagementSetting $ui 'off' 'Before restart with management OFF'
+ Record 'managed-off' 'PASS' 'Explicit managed OFF observed without a local write error.'
+ Close-App -VerifyGracefulRestart
  $ui=Open-App
  # Compact sidebar hides its badge from the UIA tree. Verify the persisted
  # OFF value through the visible Settings view rather than the hidden badge.
  Click-UI $ui 'Settings'
- $null=Find-UI $ui 'Off: standalone mode; no automatic gateway sync.'
+ Assert-ManagementSetting $ui 'off' 'After restart with management OFF'
  $null=Find-UI $ui 'Dark theme selected'
  $null=Find-UI $ui 'Compact sidebar on'
  Record 'restart-off' 'PASS' 'Explicit OFF and local appearance persisted after second process restart.'
