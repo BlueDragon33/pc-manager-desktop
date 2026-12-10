@@ -184,13 +184,23 @@ try{
   Record 'export-cli' 'PASS' 'New local file passed the redacted field whitelist and the exact local CLI.'
 
   Click-UI $ui 'Scan again'
-  Click-UI $ui 'Cancel'
-  $null=Find-UI $ui 'Scan cancelled'
-  Start-Sleep -Seconds 10
-  $null=Find-UI $ui 'Scan cancelled'
+  $null=Find-UI $ui 'Cancel health scan' 5
+  $providerDeadline=[datetime]::UtcNow.AddSeconds(5)
+  do{
+   $providerId=Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id) AND Name = 'powershell.exe'" |
+    Select-Object -First 1 -ExpandProperty ProcessId
+   if($providerId){break}
+   Start-Sleep -Milliseconds 100
+  }while([datetime]::UtcNow -lt $providerDeadline)
+  if(-not $providerId){throw 'Could not observe the read-only inventory provider during the rescan.'}
+  $provider=Get-Process -Id $providerId -ErrorAction Stop
+  Click-UI $ui 'Cancel health scan'
+  $null=Find-UI $ui 'Scan cancelled' 5
+  if(-not $provider.WaitForExit(45000)){throw 'Cancelled read-only provider did not finish in time.'}
   $null=Find-UI $ui 'Latest completed scan'
+  $null=Find-UI $ui 'Scan cancelled'
   Assert-NoExport $ui
-  Record 'cancel' 'PASS' 'Cancelled rescan left the previous display in place and the export control absent.'
+  Record 'cancel' 'PASS' 'After the cancelled provider exited, the previous report remained visible and export stayed absent.'
 
   Close-App
   $ui=Open-App -WithoutInventoryProvider

@@ -172,7 +172,11 @@ export function HealthCheckPage() {
 
         <div className="health-actions">
           {state.status === "scanning" ? (
-            <button className="secondary-action" onClick={cancelScan}>
+            <button
+              className="secondary-action"
+              onClick={cancelScan}
+              aria-label="Cancel health scan"
+            >
               Cancel
             </button>
           ) : (
@@ -221,7 +225,11 @@ export function HealthCheckPage() {
       )}
 
       {state.status === "cancelled" && (
-        <section className="info-callout" aria-live="polite">
+        <section
+          className="info-callout"
+          aria-label="Scan cancelled"
+          aria-live="polite"
+        >
           <strong>Scan cancelled</strong>
           <span>
             A late native result will be ignored and will not replace the latest
@@ -231,8 +239,14 @@ export function HealthCheckPage() {
       )}
 
       {state.status === "error" && (
-        <section className="info-callout health-error" aria-live="polite">
-          <strong>Health Check could not complete</strong>
+        <section
+          className="info-callout health-error"
+          aria-labelledby="health-scan-error"
+          aria-live="polite"
+        >
+          <strong id="health-scan-error">
+            Health Check could not complete
+          </strong>
           <span>{state.message}</span>
           <button className="secondary-action" onClick={startScan}>
             Retry
