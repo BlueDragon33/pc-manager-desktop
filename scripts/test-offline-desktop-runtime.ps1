@@ -244,9 +244,9 @@ try{
   # This is a second *real* installed launch after same-version NSIS repair.
   # Require state created in the earlier native smoke; no browser mock.
   $ui=Open-App
-  if($null -eq $ui){throw 'No UI Automation root after repair reinstall.'}
+  if($null -eq $ui){throw 'No UI Automation root for stored-state readback.'}
   Click-UI $ui 'Settings'
-  $null=Find-UI $ui 'Off: standalone mode; no automatic gateway sync.'
+  Assert-ManagementSetting $ui 'off' "Stored-state readback ($StoredStateContext)"
   $null=Find-UI $ui 'Dark theme selected'
   $null=Find-UI $ui 'Compact sidebar on'
   Click-UI $ui 'Health Check'
@@ -309,6 +309,9 @@ try{
  $null=Find-UI $ui 'Compact sidebar on'
  Record 'restart-off' 'PASS' 'Explicit OFF and local appearance persisted after second process restart.'
  }
+ # Repair, denied-install readback and upgrade can open the same installed
+ # profile in successive invocations. Release it before the next stage.
+ if(-not $isHealthExportTest){Close-App -VerifyGracefulRestart}
  $success=$true
 }catch{
  Record 'runtime' 'FAIL' $_.Exception.Message
