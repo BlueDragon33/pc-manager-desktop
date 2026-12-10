@@ -186,9 +186,13 @@ export function HealthCheckPage() {
               onClick={() => {
                 try {
                   downloadRedactedHealthReport(state.report);
-                  setExportMessage("Local download requested. Check the saved file before importing into your assistant.");
+                  setExportMessage(
+                    "Local download requested. Check the saved file before importing into your assistant.",
+                  );
                 } catch {
-                  setExportMessage("Export unavailable. Your original report is unchanged.");
+                  setExportMessage(
+                    "Export unavailable. Your original report is unchanged.",
+                  );
                 }
               }}
             >
@@ -198,7 +202,9 @@ export function HealthCheckPage() {
         </div>
       </section>
       {exportMessage && (
-        <p className="muted" role="status">{exportMessage}</p>
+        <p className="muted" role="status">
+          {exportMessage}
+        </p>
       )}
 
       {state.status === "scanning" && (

@@ -54,18 +54,42 @@ describe("local redacted health export", () => {
       ...report,
       scanId: "private-scan",
       categoryResults: [
-        { category: "storage", status: "attention", score: 60, summary: "private-summary" },
-        { category: "performance", status: "good", score: 100, summary: "private-summary" },
+        {
+          category: "storage",
+          status: "attention",
+          score: 60,
+          summary: "private-summary",
+        },
+        {
+          category: "performance",
+          status: "good",
+          score: 100,
+          summary: "private-summary",
+        },
         ...(["security", "updates", "privacy"] as const).map((category) => ({
-          category, status: "unavailable" as const, score: null, summary: "private-summary",
+          category,
+          status: "unavailable" as const,
+          score: null,
+          summary: "private-summary",
         })),
       ],
-      findings: [{
-        id: "private-path", category: "storage", severity: "warning", risk: "medium",
-        title: "private-title", description: "private-description", evidence: "private-evidence",
-        recommendedAction: "private-action", actionAvailable: true, reversible: false,
-      }],
-      inventoryWarnings: [{ source: "private-provider", message: "private-error" }],
+      findings: [
+        {
+          id: "private-path",
+          category: "storage",
+          severity: "warning",
+          risk: "medium",
+          title: "private-title",
+          description: "private-description",
+          evidence: "private-evidence",
+          recommendedAction: "private-action",
+          actionAvailable: true,
+          reversible: false,
+        },
+      ],
+      inventoryWarnings: [
+        { source: "private-provider", message: "private-error" },
+      ],
     };
     const exported = projectHealthReport(source);
     expect(exported.exportSchema).toBe("pc-manager.health-report.redacted/v1");

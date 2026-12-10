@@ -4,7 +4,9 @@ param(
  [Parameter(Mandatory=$true)][string]$EvidencePath,
  [Parameter(Mandatory=$true)][string]$SourceRevision,
  [switch]$VerifyStoredStateOnly,
- [ValidateSet('same-version-repair','rejected-upgrade-preflight')][string]$StoredStateContext='same-version-repair'
+ [ValidateSet('same-version-repair','rejected-upgrade-preflight')][string]$StoredStateContext='same-version-repair',
+ [string]$HealthExportVerifier,
+ [ValidatePattern('^[0-9a-f]{40}$')][string]$ConsumerRevision
 )
 $ErrorActionPreference='Stop'
 $checks=[System.Collections.Generic.List[object]]::new()
@@ -12,11 +14,15 @@ $rules=[System.Collections.Generic.List[string]]::new()
 $app=$null
 $success=$false
 $scope='NOT_VERIFIED'
+$checkoutRevision=(git rev-parse HEAD)
+$exportPath=$null
+$executableSha256=$null
+$isHealthExportTest=[bool]$HealthExportVerifier
 function Record($key,$status,$note){
  $checks.Add([pscustomobject]@{check=$key;status=$status;detail=$note})
  Write-Host "$status $key : $note"
 }
-function Find-UI($root,[string]$name,[int]$seconds=25){
+function Find-UI($root,[string]$name,[int]$seconds=25,[switch]$AllowMissing){
  $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
  $deadline=[datetime]::UtcNow.AddSeconds($seconds)
  do{
@@ -24,6 +30,7 @@ function Find-UI($root,[string]$name,[int]$seconds=25){
   if($null -ne $e){return $e}
   Start-Sleep -Milliseconds 500
  }while([datetime]::UtcNow -lt $deadline)
+ if($AllowMissing){return $null}
  if($name -eq 'Exactly where the preview came from'){
   $markers=@()
   foreach($signal in @('Scanning explicit temp and cache roots…','Smart Clean preview could not complete','Cancel scan','Scan cleanup candidates','Exactly where the preview came from')){
@@ -72,8 +79,19 @@ function Click-UI($root,[string]$name){
  Add-Type -AssemblyName System.Windows.Forms
  [System.Windows.Forms.SendKeys]::SendWait('{SPACE}')
 }
-function Open-App{
- $script:app=Start-Process -FilePath $ExecutablePath -PassThru
+function Open-App([switch]$WithoutInventoryProvider){
+ if($WithoutInventoryProvider){
+  # Restrict only this child process. The hosted runner and its PowerShell stay intact.
+  $start=[Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath $ExecutablePath).Path)
+  $start.UseShellExecute=$false
+  $start.WorkingDirectory=Split-Path -Parent $start.FileName
+  $start.Environment['PATH']=($env:PATH -split ';' | Where-Object {
+   $_ -and -not (Test-Path -LiteralPath (Join-Path ([Environment]::ExpandEnvironmentVariables($_.Trim('"'))) 'powershell.exe') -PathType Leaf)
+  }) -join ';'
+  $script:app=[Diagnostics.Process]::Start($start)
+ }else{
+  $script:app=Start-Process -FilePath $ExecutablePath -PassThru
+ }
  $deadline=[datetime]::UtcNow.AddSeconds(40)
  do{
   $p=Get-Process -Id $script:app.Id -ErrorAction SilentlyContinue
@@ -90,16 +108,30 @@ function Close-App{
  if($null -eq $script:app){return}
  $p=Get-Process -Id $script:app.Id -ErrorAction SilentlyContinue
  if($null -ne $p){
-  if(-not $p.CloseMainWindow()){$p.Kill()}
-  elseif(-not $p.WaitForExit(10000)){$p.Kill()}
+  if(-not $p.CloseMainWindow() -or -not $p.WaitForExit(10000)){
+   $p.Kill()
+   if(-not $p.WaitForExit(10000)){throw 'Native application did not exit.'}
+  }
  }
  $script:app=$null
 }
+function Assert-NoExport($root){
+ if($null -ne (Find-UI $root 'Export redacted JSON' 1 -AllowMissing)){
+  throw 'An export control appeared without a fresh successful scan.'
+ }
+}
 try{
- if(-not(Test-Path -LiteralPath $ExecutablePath -PathType Leaf)){throw 'Installed executable missing.'}
+ if(-not(Test-Path -LiteralPath $ExecutablePath -PathType Leaf)){throw 'Native executable missing.'}
+ if($isHealthExportTest){
+  if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+     $checkoutRevision -ne $SourceRevision -or -not $ConsumerRevision -or $VerifyStoredStateOnly){
+   throw 'P00 export verification requires exact source on a disposable GitHub-hosted runner.'
+  }
+  $executableSha256=(Get-FileHash -LiteralPath $ExecutablePath -Algorithm SHA256).Hash.ToLowerInvariant()
+ }
  Add-Type -AssemblyName UIAutomationClient
  Add-Type -AssemblyName UIAutomationTypes
- Record 'package' 'PASS' 'Installed native executable exists.'
+ Record 'package' 'PASS' $(if($isHealthExportTest){'Portable candidate executable exists.'}else{'Installed native executable exists.'})
  $paths=[System.Collections.Generic.List[string]]::new()
  $paths.Add((Resolve-Path -LiteralPath $ExecutablePath).Path)
  $roots=@()
@@ -125,7 +157,54 @@ try{
  }
  $scope='APP_AND_WEBVIEW2_OUTBOUND_BLOCKED'
  Record 'network' 'PASS' "Outbound denied for $($paths.Count) binaries, not whole-machine airgap."
- if($VerifyStoredStateOnly){
+ if($isHealthExportTest){
+  $ui=Open-App
+  $null=Find-UI $ui 'Native bridge connected' 30
+  Click-UI $ui 'Open Health Check'
+  $null=Find-UI $ui 'Ready for the first scan'
+  Assert-NoExport $ui
+  Click-UI $ui 'Scan now'
+  $null=Find-UI $ui 'Latest completed scan' 90
+  Record 'health' 'PASS' 'Actual Windows read-only scan completed.'
+
+  $shell=New-Object -ComObject Shell.Application
+  $downloads=$shell.NameSpace('shell:Downloads')
+  if($null -eq $downloads){throw 'Windows Downloads known folder could not be resolved.'}
+  $downloadTarget=Join-Path $downloads.Self.Path 'pc-manager-health-redacted.json'
+  if(Test-Path -LiteralPath $downloadTarget){throw 'Expected export path is already occupied.'}
+  $exportPath=$downloadTarget
+  Click-UI $ui 'Export redacted JSON'
+  $deadline=[datetime]::UtcNow.AddSeconds(45)
+  while(-not (Test-Path -LiteralPath $exportPath -PathType Leaf)){
+   if([datetime]::UtcNow -ge $deadline){throw 'WebView2 did not save the requested JSON file.'}
+   Start-Sleep -Milliseconds 250
+  }
+  & node $HealthExportVerifier $exportPath
+  if($LASTEXITCODE -ne 0){throw 'Saved JSON failed privacy or CLI validation.'}
+  Record 'export-cli' 'PASS' 'New local file passed the redacted field whitelist and the exact local CLI.'
+
+  Click-UI $ui 'Scan again'
+  Click-UI $ui 'Cancel'
+  $null=Find-UI $ui 'Scan cancelled'
+  Start-Sleep -Seconds 10
+  $null=Find-UI $ui 'Scan cancelled'
+  $null=Find-UI $ui 'Latest completed scan'
+  Assert-NoExport $ui
+  Record 'cancel' 'PASS' 'Cancelled rescan left the previous display in place and the export control absent.'
+
+  Close-App
+  $ui=Open-App -WithoutInventoryProvider
+  Click-UI $ui 'Health Check'
+  $null=Find-UI $ui 'Latest completed scan'
+  Assert-NoExport $ui
+  Record 'cache' 'PASS' 'Persisted report was visible after restart without an export control.'
+  Click-UI $ui 'Scan again'
+  $null=Find-UI $ui 'Health Check could not complete' 30
+  $null=Find-UI $ui 'Retry'
+  $null=Find-UI $ui 'Latest completed scan'
+  Assert-NoExport $ui
+  Record 'error' 'PASS' 'A failed real scan left the cached report visible and the export control absent.'
+ }elseif($VerifyStoredStateOnly){
   # This is a second *real* installed launch after same-version NSIS repair.
   # Require state created in the earlier native smoke; no browser mock.
   $ui=Open-App
@@ -199,15 +278,20 @@ try{
  throw
 }finally{
  Close-App
+ if($exportPath -and (Test-Path -LiteralPath $exportPath -PathType Leaf)){
+  Remove-Item -LiteralPath $exportPath -ErrorAction SilentlyContinue
+ }
  foreach($ruleName in $rules){Remove-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue}
  $parent=Split-Path -Parent $EvidencePath
  if($parent){New-Item -ItemType Directory -Force -Path $parent | Out-Null}
  [pscustomobject]@{
   schema='pc-manager.offline-runtime-evidence/v1'
   sourceRevision=$SourceRevision
-  checkoutRevision=(git rev-parse HEAD)
+  checkoutRevision=$checkoutRevision
+  consumerRevision=$(if($isHealthExportTest){$ConsumerRevision})
+  executableSha256=$executableSha256
   kind='native-ui-automation-not-human-acceptance'
-  verificationMode=$(if($VerifyStoredStateOnly){if($StoredStateContext -eq 'rejected-upgrade-preflight'){'rejected-upgrade-preflight'}else{'unsigned-same-version-repair'}}else{'native-offline-smoke'})
+  verificationMode=$(if($isHealthExportTest){'p00-native-health-export'}elseif($VerifyStoredStateOnly){if($StoredStateContext -eq 'rejected-upgrade-preflight'){'rejected-upgrade-preflight'}else{'unsigned-same-version-repair'}}else{'native-offline-smoke'})
   networkScope=$scope
   productionSigned=$false
   userWindowsAccepted=$false

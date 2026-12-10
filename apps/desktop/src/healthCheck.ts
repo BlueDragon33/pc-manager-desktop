@@ -123,7 +123,9 @@ export function downloadRedactedHealthReport(report: HealthReport): void {
   if (new TextEncoder().encode(json).byteLength > 1024 * 1024) {
     throw new Error("Report exceeds the local export size limit.");
   }
-  const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+  const url = URL.createObjectURL(
+    new Blob([json], { type: "application/json" }),
+  );
   const link = document.createElement("a");
   link.href = url;
   link.download = "pc-manager-health-redacted.json";
