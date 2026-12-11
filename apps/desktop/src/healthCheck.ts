@@ -89,3 +89,52 @@ export function isHealthReport(value: unknown): value is HealthReport {
     Array.isArray(candidate.inventoryWarnings)
   );
 }
+
+export function projectHealthReport(report: HealthReport) {
+  return {
+    exportSchema: "pc-manager.health-report.redacted/v1",
+    scanId: `local-health-${report.collectedAtEpochMs}`,
+    collectedAtEpochMs: report.collectedAtEpochMs,
+    score: report.score,
+    supportedCategories: report.supportedCategories,
+    totalCategories: report.totalCategories,
+    coveragePercent: report.coveragePercent,
+    categoryResults: report.categoryResults.map((item) => ({
+      category: item.category,
+      status: item.status,
+      score: item.score,
+      summary: "See original report in PC Manager.",
+    })),
+    findings: report.findings.map((item, index) => ({
+      id: `export-finding-${index + 1}`,
+      category: item.category,
+      severity: item.severity,
+      evidence: "Redacted; see original report in PC Manager.",
+    })),
+    inventoryWarnings: report.inventoryWarnings.map(() => ({
+      source: "redacted",
+      message: "Provider warning; see original report in PC Manager.",
+    })),
+  };
+}
+
+export function downloadRedactedHealthReport(report: HealthReport): void {
+  const json = JSON.stringify(projectHealthReport(report), null, 2);
+  if (new TextEncoder().encode(json).byteLength > 1024 * 1024) {
+    throw new Error("Report exceeds the local export size limit.");
+  }
+  const url = URL.createObjectURL(
+    new Blob([json], { type: "application/json" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "pc-manager-health-redacted.json";
+  try {
+    document.body.append(link);
+    link.click();
+  } finally {
+    link.remove();
+    // Keep the object URL alive while the WebView handles the download.
+    globalThis.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+}

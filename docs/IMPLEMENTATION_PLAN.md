@@ -151,6 +151,20 @@ Acceptance:
 
 ---
 
+### P3 local report export candidate (Blueprint AI Desktop P00)
+
+User-initiated export of a fresh completed native scan as redacted JSON. No automatic transfer, IPC, new dependency or privileged permission. Export omits free-text evidence, original scan ID, original finding identifiers and actions; category/status/score/severity, counts and collection time remain. The local JSON is not authenticated device evidence; no security assurance or mutation authority is implied. Export from cached/failed/cancelled scans is not offered. Browser download initiation is not proof of a saved file.
+
+Candidate acceptance: focused projection tests, existing frontend checks, native Windows WebView2 download and real scan file readback into the assistant; cancel/error/regression and independent acceptance remain open. No signed release or publication authorization.
+P3 migration preparation for the published Hub Constitution 1.5.0 (1.6 is preparation only):
+
+- Source: [published policy](https://github.com/BlueDragon33/Software-Blueprint-Hub/blob/253c009950f6549db9ba3a2f796bb272ff020acf/control/universal-constitution-version.json), [governed B4 repository](https://github.com/BlueDragon33/Software-Blueprint-Hub/blob/253c009950f6549db9ba3a2f796bb272ff020acf/control/constitution-governed-repositories.json), and [canonical propagation plan](https://github.com/BlueDragon33/Software-Blueprint-Hub/blob/253c009950f6549db9ba3a2f796bb272ff020acf/packages/application/src/constitution-propagation.ts). Resolve the existing PC Manager Project Profile with the authoritative template versions. Retain the resolution fingerprint and required modules/gates. The B4 baseline names the platform extension contract and compatibility module/gate; compare the actual profile and route gaps through existing P3 and P9/P13 work.
+- Dependency scope: the report remains a manual local JSON handoff with no added runtime provider or cloud route. Keep the existing local authority, cost, data, offline and exit policies in the dependency budget. The npm lock update affects the development/build toolchain within existing direct ranges. The registry is needed to reproduce the build; installed local maintenance has no npm registry dependency.
+- Gate evidence: carry forward unchanged native, offline, and redaction evidence at the revisions it covers. The P3 candidate verifies Windows/WebView2 file export into the pinned CLI under outbound denial, with absence of export for cached, cancelled and failed scans. Attach evidence to the corresponding existing B4 gate for independent review. The Hub registry source establishes project identity and tier. The authoritative resolved profile and canonical gate disposition are still needed before the 1.5 adoption manifest and companion budget can be updated and checked on the same revision.
+- Rollback preparation follows [the release policy](./RELEASE_POLICY.md). Preserve local data, preferences, operation history and the device key. If a signed installation fails, retain the previous state and use the prior independently verified signed release for explicit recovery where applicable. P3 source changes can be reverted independently on the draft. Unsigned CI artifacts and unsigned repair/version-transition results have preview scope only; all nine human acceptance gates are still pending.
+
+---
+
 ## P4 — Smart Cleaner + Restore Center foundation
 
 Goal: first write/destructive subsystem, built safely.
