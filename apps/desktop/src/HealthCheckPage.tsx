@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   downloadRedactedHealthReport,
@@ -18,6 +18,15 @@ type ScanState =
   | { status: "cancelled"; report: HealthReport | null }
   | { status: "error"; report: HealthReport | null; message: string }
   | { status: "complete"; report: HealthReport };
+
+// Match the assistant's manual health-report import boundary. Keep the
+// original collection time; exporting must not make an old scan look fresh.
+const ASSISTANT_REPORT_MAX_AGE_MS = 15 * 60 * 1000;
+
+function isAssistantReportFresh(collectedAt: number, now: number): boolean {
+  return Number.isSafeInteger(collectedAt) && collectedAt > 0
+    && collectedAt <= now && now - collectedAt <= ASSISTANT_REPORT_MAX_AGE_MS;
+}
 
 function reportFromState(state: ScanState): HealthReport | null {
   if (state.status === "complete") {
@@ -100,6 +109,38 @@ export function HealthCheckPage() {
   const generationRef = useRef(0);
   const [freshReport, setFreshReport] = useState<HealthReport | null>(null);
   const [exportMessage, setExportMessage] = useState("");
+  const [exportNow, setExportNow] = useState(() => Date.now());
+  const exportReport = state.status === "complete" && freshReport === state.report
+    ? state.report
+    : null;
+  const exportAllowed = exportReport !== null
+    && isAssistantReportFresh(exportReport.collectedAtEpochMs, exportNow);
+
+  useEffect(() => {
+    if (!exportReport) return;
+    let timer: number | undefined;
+    const syncExportClock = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = undefined;
+      const now = Date.now();
+      setExportNow(now);
+      const collectedAt = exportReport.collectedAtEpochMs;
+      if (isAssistantReportFresh(collectedAt, now)) {
+        timer = window.setTimeout(
+          syncExportClock,
+          ASSISTANT_REPORT_MAX_AGE_MS - (now - collectedAt) + 1,
+        );
+      }
+    };
+    syncExportClock();
+    window.addEventListener("focus", syncExportClock);
+    document.addEventListener("visibilitychange", syncExportClock);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      window.removeEventListener("focus", syncExportClock);
+      document.removeEventListener("visibilitychange", syncExportClock);
+    };
+  }, [exportReport]);
 
   const startScan = () => {
     setFreshReport(null);
@@ -115,6 +156,7 @@ export function HealthCheckPage() {
           return;
         }
         saveLatestHealthReport(report);
+        setExportNow(Date.now());
         setFreshReport(report);
         setState({ status: "complete", report });
       })
@@ -184,12 +226,20 @@ export function HealthCheckPage() {
               {report ? "Scan again" : "Scan now"}
             </button>
           )}
-          {state.status === "complete" && freshReport === state.report && (
+          {exportReport && (
             <button
               className="secondary-action"
+              disabled={!exportAllowed}
+              aria-describedby="health-export-freshness"
               onClick={() => {
+                const now = Date.now();
+                setExportNow(now);
+                if (!isAssistantReportFresh(exportReport.collectedAtEpochMs, now)) {
+                  setExportMessage("This report cannot be imported. Scan again before exporting.");
+                  return;
+                }
                 try {
-                  downloadRedactedHealthReport(state.report);
+                  downloadRedactedHealthReport(exportReport);
                   setExportMessage(
                     "Local download requested. Check the saved file before importing into your assistant.",
                   );
@@ -205,6 +255,13 @@ export function HealthCheckPage() {
           )}
         </div>
       </section>
+      {exportReport && (
+        <p id="health-export-freshness" className="muted" aria-live="polite">
+          {exportAllowed
+            ? "Import this report within 15 minutes of the scan."
+            : "This report is no longer ready for assistant import. Scan again before exporting."}
+        </p>
+      )}
       {exportMessage && (
         <p className="muted" role="status">
           {exportMessage}
