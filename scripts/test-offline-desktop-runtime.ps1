@@ -17,6 +17,7 @@ $success=$false
 $scope='NOT_VERIFIED'
 $checkoutRevision=(git rev-parse HEAD)
 $exportPath=$null
+$rescanPath=$null
 $executableSha256=$null
 $isHealthExportTest=[bool]$HealthExportVerifier
 function Record($key,$status,$note){
@@ -243,19 +244,39 @@ try{
    & node $HealthExportVerifier $exportPath --expect-stale
    if($LASTEXITCODE -ne 0){throw 'CLI did not reject the original expired export.'}
    Record 'expiry' 'PASS' 'Idle export disabled and the original file rejected as stale.'
-   Remove-Item -LiteralPath $exportPath -ErrorAction Stop
+   # Keep the first download for comparison. WebView2 can uniquify a
+   # repeated filename. Never accept a pre-existing, partial or ambiguous file.
+   $exportPattern='^pc-manager-health-redacted( ?\([0-9]+\))?\.json$'
+   $folder=$downloads.Self.Path
+   $prior=@(Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Name -match $exportPattern } | ForEach-Object { $_.FullName })
    Click-UI $ui 'Scan again'
    $null=Find-UI $ui 'Cancel health scan' 5
    $null=Find-UI $ui 'Latest completed scan' 90
-   Click-UI $ui 'Export redacted JSON'
-   $deadline=[datetime]::UtcNow.AddSeconds(45)
-   while(-not (Test-Path -LiteralPath $exportPath -PathType Leaf)){
-    if([datetime]::UtcNow -ge $deadline){throw 'No new download after rescan.'}
-    Start-Sleep -Milliseconds 250
+   $target=Find-UI $ui 'Export redacted JSON'
+   if(-not $target.Current.IsEnabled -or $target.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button){
+    throw 'Rescan did not enable the export button.'
    }
-   & node $HealthExportVerifier $exportPath
+   # Use an actual focused key activation for the second user download.
+   $target.SetFocus()
+   $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+   if($null -eq $focused -or $focused.Current.Name -ne 'Export redacted JSON' -or
+      ([string]::Join('.', $focused.GetRuntimeId())) -ne ([string]::Join('.', $target.GetRuntimeId()))){
+    throw 'Rescan export focus not verified.'
+   }
+   Add-Type -AssemblyName System.Windows.Forms
+   [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+   $deadline=[datetime]::UtcNow.AddSeconds(45)
+   do{
+    $saved=@(Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Name -match $exportPattern -and $_.FullName -notin $prior })
+    if($saved.Count -gt 1){throw 'Ambiguous rescan downloads.'}
+    if($saved.Count -eq 1){break}
+    if([datetime]::UtcNow -ge $deadline){throw 'No new redacted JSON download after focused rescan export.'}
+    Start-Sleep -Milliseconds 250
+   }while($true)
+   $rescanPath=$saved[0].FullName
+   & node $HealthExportVerifier $rescanPath
    if($LASTEXITCODE -ne 0){throw 'Rescan export failed CLI or privacy checks.'}
-   $secondStamp=(Get-Content -LiteralPath $exportPath -Raw | ConvertFrom-Json).collectedAtEpochMs
+   $secondStamp=(Get-Content -LiteralPath $rescanPath -Raw | ConvertFrom-Json).collectedAtEpochMs
    if($secondStamp -le $firstStamp){throw 'Rescan did not produce newer evidence.'}
    Record 'rescan' 'PASS' 'Newer saved report accepted after expiry and real rescan.'
   }
@@ -369,6 +390,9 @@ try{
  throw
 }finally{
  Close-App
+ if($rescanPath -and (Test-Path -LiteralPath $rescanPath -PathType Leaf)){
+  Remove-Item -LiteralPath $rescanPath -ErrorAction SilentlyContinue
+ }
  if($exportPath -and (Test-Path -LiteralPath $exportPath -PathType Leaf)){
   Remove-Item -LiteralPath $exportPath -ErrorAction SilentlyContinue
  }
