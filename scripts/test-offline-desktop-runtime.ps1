@@ -127,6 +127,26 @@ function Close-App([switch]$VerifyGracefulRestart){
  }
  $script:app=$null
 }
+function Open-RestartSettings($root){
+ # Open-App only waits for the window. Wait for the overview's actual
+ # native IPC result, also visible when the sidebar footer is hidden.
+ $null=Find-UI $root 'Health Check V1 is ready' 30
+ $null=Find-UI $root 'Native bridge connected' 30
+ if($root.Current.ProcessId -ne $script:app.Id){throw 'Unexpected window owner during restart.'}
+ $null=Find-UI $root 'Expand sidebar' 10
+ # Invoke only navigation. Never retry a toggle or change stored preferences.
+ for($attempt=1;$attempt -le 2;$attempt++){
+  $nav=Find-UI $root 'Settings' 10
+  if($nav.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button -or -not $nav.Current.IsEnabled){
+   throw 'Settings navigation button not ready.'
+  }
+  $invoke=$nav.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+  ([System.Windows.Automation.InvokePattern]$invoke).Invoke()
+  if($null -ne (Find-UI $root 'Dark theme selected' 10 -AllowMissing)){return}
+  if($null -eq (Find-UI $root 'Open Health Check' 0 -AllowMissing)){break}
+ }
+ throw 'Restart did not expose Settings with the stored dark theme.'
+}
 function Assert-ManagementSetting($root,[ValidateSet('on','off')][string]$mode,[string]$phase){
  $on='On: optional signed gateway sync is enabled.'
  $off='Off: standalone mode; no automatic gateway sync.'
@@ -276,11 +296,7 @@ try{
   # Require state created in the earlier native smoke; no browser mock.
   $ui=Open-App
   if($null -eq $ui){throw 'No UI Automation root for stored-state readback.'}
-  # Wait for native initialization before navigating the newly opened profile.
-  $null=Find-UI $ui 'Native bridge connected' 30
-  if($ui.Current.ProcessId -ne $app.Id){throw 'Unexpected window owner during stored-state readback.'}
-  Click-UI $ui 'Settings'
-  $null=Find-UI $ui 'Dark theme selected' 25
+  Open-RestartSettings $ui
   Assert-ManagementSetting $ui 'off' "Stored-state readback ($StoredStateContext)"
   $null=Find-UI $ui 'Dark theme selected'
   $null=Find-UI $ui 'Compact sidebar on'
@@ -323,7 +339,7 @@ try{
  Record 'managed-on' 'PASS' 'Explicit managed ON observed without a local write error; outbound rules remain active.'
  Close-App -VerifyGracefulRestart
  $ui=Open-App
- Click-UI $ui 'Settings'
+ Open-RestartSettings $ui
  Assert-ManagementSetting $ui 'on' 'After restart with management ON'
  $null=Find-UI $ui 'Dark theme selected'
  $null=Find-UI $ui 'Compact sidebar on'
@@ -338,7 +354,7 @@ try{
  $ui=Open-App
  # Compact sidebar hides its badge from the UIA tree. Verify the persisted
  # OFF value through the visible Settings view rather than the hidden badge.
- Click-UI $ui 'Settings'
+ Open-RestartSettings $ui
  Assert-ManagementSetting $ui 'off' 'After restart with management OFF'
  $null=Find-UI $ui 'Dark theme selected'
  $null=Find-UI $ui 'Compact sidebar on'
