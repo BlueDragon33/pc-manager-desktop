@@ -342,7 +342,15 @@ export function HealthCheckPage() {
                 not reduce the score.
               </p>
             </div>
-            <span className="status-badge neutral">
+            <span
+              className="status-badge neutral"
+              role="group"
+              aria-label={
+                Number.isFinite(new Date(report.collectedAtEpochMs).getTime())
+                  ? `Scan collected ${new Date(report.collectedAtEpochMs).toISOString()}`
+                  : "Unknown scan time"
+              }
+            >
               {new Date(report.collectedAtEpochMs).toLocaleString()}
             </span>
           </section>

@@ -163,6 +163,12 @@ function Assert-ManagementSetting($root,[ValidateSet('on','off')][string]$mode,[
   throw "$phase did not confirm persisted setting ($mode). $($_.Exception.Message) UI markers: $($markers -join ' | ')"
  }
 }
+function Assert-ScanTime($root,[long]$stamp){
+ $iso=[DateTimeOffset]::FromUnixTimeMilliseconds($stamp).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'",[Globalization.CultureInfo]::InvariantCulture)
+ if($null -eq (Find-UI $root "Scan collected $iso" 10 -AllowMissing)){
+  throw 'Visible scan timestamp differs from the last successful export.'
+ }
+}
 function Assert-NoExport($root){
  if($null -ne (Find-UI $root 'Export redacted JSON' 1 -AllowMissing)){
   throw 'An export control appeared without a fresh successful scan.'
@@ -231,9 +237,11 @@ try{
   if($LASTEXITCODE -ne 0){throw 'Saved JSON failed privacy or CLI validation.'}
   Record 'export-cli' 'PASS' 'New local file passed the redacted field whitelist and the exact local CLI.'
 
+  $expectedStamp=(Get-Content -LiteralPath $exportPath -Raw | ConvertFrom-Json).collectedAtEpochMs
+  Assert-ScanTime $ui $expectedStamp
   if($VerifyHealthExpiry){
    # Leave the real page idle. Do not advance the system clock or rewrite the file.
-   $firstStamp=(Get-Content -LiteralPath $exportPath -Raw | ConvertFrom-Json).collectedAtEpochMs
+   $firstStamp=$expectedStamp
    $deadline=[datetime]::UtcNow.AddMinutes(16)
    do{
     $button=Find-UI $ui 'Export redacted JSON' 5
@@ -278,6 +286,8 @@ try{
    if($LASTEXITCODE -ne 0){throw 'Rescan export failed CLI or privacy checks.'}
    $secondStamp=(Get-Content -LiteralPath $rescanPath -Raw | ConvertFrom-Json).collectedAtEpochMs
    if($secondStamp -le $firstStamp){throw 'Rescan did not produce newer evidence.'}
+   $expectedStamp=$secondStamp
+   Assert-ScanTime $ui $expectedStamp
    Record 'rescan' 'PASS' 'Newer saved report accepted after expiry and real rescan.'
   }
 
@@ -298,6 +308,7 @@ try{
   $null=Find-UI $ui 'Latest completed scan'
   $null=Find-UI $ui 'Scan cancelled'
   Assert-NoExport $ui
+  Assert-ScanTime $ui $expectedStamp
   Record 'cancel' 'PASS' 'After the cancelled provider exited, the previous report remained visible and export stayed absent.'
 
   Close-App
@@ -305,12 +316,14 @@ try{
   Click-UI $ui 'Health Check'
   $null=Find-UI $ui 'Latest completed scan'
   Assert-NoExport $ui
+  Assert-ScanTime $ui $expectedStamp
   Record 'cache' 'PASS' 'Persisted report was visible after restart without an export control.'
   Click-UI $ui 'Scan again'
   $null=Find-UI $ui 'Health Check could not complete' 30
   $null=Find-UI $ui 'Retry'
   $null=Find-UI $ui 'Latest completed scan'
   Assert-NoExport $ui
+  Assert-ScanTime $ui $expectedStamp
   Record 'error' 'PASS' 'A failed real scan left the cached report visible and the export control absent.'
  }elseif($VerifyStoredStateOnly){
   # This is a second *real* installed launch after same-version NSIS repair.
