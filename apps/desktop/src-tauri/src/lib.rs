@@ -374,9 +374,30 @@ async fn run_performance_optimizer() -> Result<PerformanceOptimizerReport, Perfo
 }
 
 #[tauri::command]
-fn run_health_check() -> Result<HealthReport, InventoryError> {
-    let inventory = pc_windows::collect_system_inventory()?;
-    Ok(evaluate_health(&inventory))
+async fn run_health_check() -> Result<HealthReport, InventoryError> {
+    // Cancel discards a late result in the UI. Keep the provider off the event
+    // loop and prevent a quick retry from running two health providers at once.
+    static SCAN_IN_PROGRESS: Mutex<()> = Mutex::new(());
+
+    tauri::async_runtime::spawn_blocking(|| {
+        let _scan = SCAN_IN_PROGRESS.try_lock().map_err(|_| {
+            InventoryError::new(
+                "health_scan_busy",
+                "A previous health scan is still finishing. Retry shortly.",
+                true,
+            )
+        })?;
+        let inventory = pc_windows::collect_system_inventory()?;
+        Ok(evaluate_health(&inventory))
+    })
+    .await
+    .map_err(|_| {
+        InventoryError::new(
+            "health_scan_task_failed",
+            "The Windows health scan could not complete.",
+            true,
+        )
+    })?
 }
 
 #[tauri::command]
