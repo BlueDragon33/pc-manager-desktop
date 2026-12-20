@@ -6,6 +6,7 @@ param(
  [switch]$VerifyStoredStateOnly,
  [ValidateSet('same-version-repair','rejected-upgrade-preflight')][string]$StoredStateContext='same-version-repair',
  [string]$HealthExportVerifier,
+ [switch]$VerifyHealthExpiry,
  [ValidatePattern('^[0-9a-f]{40}$')][string]$ConsumerRevision
 )
 $ErrorActionPreference='Stop'
@@ -209,6 +210,36 @@ try{
   if($LASTEXITCODE -ne 0){throw 'Saved JSON failed privacy or CLI validation.'}
   Record 'export-cli' 'PASS' 'New local file passed the redacted field whitelist and the exact local CLI.'
 
+  if($VerifyHealthExpiry){
+   # Leave the real page idle. Do not advance the system clock or rewrite the file.
+   $firstStamp=(Get-Content -LiteralPath $exportPath -Raw | ConvertFrom-Json).collectedAtEpochMs
+   $deadline=[datetime]::UtcNow.AddMinutes(16)
+   do{
+    $button=Find-UI $ui 'Export redacted JSON' 5
+    if(-not $button.Current.IsEnabled){break}
+    if([datetime]::UtcNow -ge $deadline){throw 'Export remained enabled after expiry.'}
+    Start-Sleep -Seconds 2
+   }while($true)
+   & node $HealthExportVerifier $exportPath --expect-stale
+   if($LASTEXITCODE -ne 0){throw 'CLI did not reject the original expired export.'}
+   Record 'expiry' 'PASS' 'Idle export disabled and the original file rejected as stale.'
+   Remove-Item -LiteralPath $exportPath -ErrorAction Stop
+   Click-UI $ui 'Scan again'
+   $null=Find-UI $ui 'Cancel health scan' 5
+   $null=Find-UI $ui 'Latest completed scan' 90
+   Click-UI $ui 'Export redacted JSON'
+   $deadline=[datetime]::UtcNow.AddSeconds(45)
+   while(-not (Test-Path -LiteralPath $exportPath -PathType Leaf)){
+    if([datetime]::UtcNow -ge $deadline){throw 'No new download after rescan.'}
+    Start-Sleep -Milliseconds 250
+   }
+   & node $HealthExportVerifier $exportPath
+   if($LASTEXITCODE -ne 0){throw 'Rescan export failed CLI or privacy checks.'}
+   $secondStamp=(Get-Content -LiteralPath $exportPath -Raw | ConvertFrom-Json).collectedAtEpochMs
+   if($secondStamp -le $firstStamp){throw 'Rescan did not produce newer evidence.'}
+   Record 'rescan' 'PASS' 'Newer saved report accepted after expiry and real rescan.'
+  }
+
   Click-UI $ui 'Scan again'
   $null=Find-UI $ui 'Cancel health scan' 5
   $providerDeadline=[datetime]::UtcNow.AddSeconds(5)
@@ -245,7 +276,11 @@ try{
   # Require state created in the earlier native smoke; no browser mock.
   $ui=Open-App
   if($null -eq $ui){throw 'No UI Automation root for stored-state readback.'}
+  # Wait for native initialization before navigating the newly opened profile.
+  $null=Find-UI $ui 'Native bridge connected' 30
+  if($ui.Current.ProcessId -ne $app.Id){throw 'Unexpected window owner during stored-state readback.'}
   Click-UI $ui 'Settings'
+  $null=Find-UI $ui 'Dark theme selected' 25
   Assert-ManagementSetting $ui 'off' "Stored-state readback ($StoredStateContext)"
   $null=Find-UI $ui 'Dark theme selected'
   $null=Find-UI $ui 'Compact sidebar on'

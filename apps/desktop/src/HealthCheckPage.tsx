@@ -24,8 +24,12 @@ type ScanState =
 const ASSISTANT_REPORT_MAX_AGE_MS = 15 * 60 * 1000;
 
 function isAssistantReportFresh(collectedAt: number, now: number): boolean {
-  return Number.isSafeInteger(collectedAt) && collectedAt > 0
-    && collectedAt <= now && now - collectedAt <= ASSISTANT_REPORT_MAX_AGE_MS;
+  return (
+    Number.isSafeInteger(collectedAt) &&
+    collectedAt > 0 &&
+    collectedAt <= now &&
+    now - collectedAt <= ASSISTANT_REPORT_MAX_AGE_MS
+  );
 }
 
 function reportFromState(state: ScanState): HealthReport | null {
@@ -110,11 +114,13 @@ export function HealthCheckPage() {
   const [freshReport, setFreshReport] = useState<HealthReport | null>(null);
   const [exportMessage, setExportMessage] = useState("");
   const [exportNow, setExportNow] = useState(() => Date.now());
-  const exportReport = state.status === "complete" && freshReport === state.report
-    ? state.report
-    : null;
-  const exportAllowed = exportReport !== null
-    && isAssistantReportFresh(exportReport.collectedAtEpochMs, exportNow);
+  const exportReport =
+    state.status === "complete" && freshReport === state.report
+      ? state.report
+      : null;
+  const exportAllowed =
+    exportReport !== null &&
+    isAssistantReportFresh(exportReport.collectedAtEpochMs, exportNow);
 
   useEffect(() => {
     if (!exportReport) return;
@@ -234,8 +240,12 @@ export function HealthCheckPage() {
               onClick={() => {
                 const now = Date.now();
                 setExportNow(now);
-                if (!isAssistantReportFresh(exportReport.collectedAtEpochMs, now)) {
-                  setExportMessage("This report cannot be imported. Scan again before exporting.");
+                if (
+                  !isAssistantReportFresh(exportReport.collectedAtEpochMs, now)
+                ) {
+                  setExportMessage(
+                    "This report cannot be imported. Scan again before exporting.",
+                  );
                   return;
                 }
                 try {
